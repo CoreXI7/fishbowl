@@ -46,6 +46,7 @@ async function loadServices() {
       return `<div class="grp" style="--c:${Math.ceil(list.length / 2)}"><h3><span>${esc(name)}</span><span class="${dn ? "crit-t" : "ok-t"}">${dn ? dn + " down" : list.length + " ✓"}</span></h3>
         <div class="apps">${list.map(serviceTile).join("")}</div></div>`;
     }).join("") || `<div class="empty">No services found. Mount NPM's proxy_host folder or add [[services]] to config.toml.</div>`);
+    balanceGroups();
     setText("svc-n", `${d.services.length - down.length}/${d.services.length} up · checked ${new Date(d.checked * 1000).toLocaleTimeString()}`);
     setMood(down.length);
     kpi("k-svc", down.length ? "bad" : "ok", `${d.services.length - down.length}/${d.services.length}`,
@@ -56,3 +57,25 @@ async function loadServices() {
   }
 }
 
+
+// Even rows: a group of 18 that fits 17 across would leave 1 tile alone on a second row. Work out how many rows the
+// group needs at its width, then spread the tiles evenly over them (18 -> 2 rows of 9), so no row is a lonely tile.
+function balanceGroups() {
+  for (const apps of document.querySelectorAll("#svc .grp .apps")) {
+    const n = apps.children.length;
+    if (!n) continue;
+    const cs = getComputedStyle(apps), tile = parseFloat(cs.getPropertyValue("--tile")) || 58, gap = parseFloat(cs.columnGap) || 0;
+    const per = Math.max(1, Math.floor((apps.clientWidth + gap) / (tile + gap)));
+    const cols = Math.ceil(n / Math.ceil(n / per));
+    const want = `repeat(${cols}, minmax(0, 1fr))`;
+    if (apps.style.gridTemplateColumns !== want) apps.style.gridTemplateColumns = want;
+  }
+}
+let balanceQueued = false;
+if (window.ResizeObserver) {
+  new ResizeObserver(() => {
+    if (balanceQueued) return;
+    balanceQueued = true;
+    requestAnimationFrame(() => { balanceQueued = false; balanceGroups(); });
+  }).observe(document.getElementById("svc") || document.body);
+}
