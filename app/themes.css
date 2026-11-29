@@ -220,7 +220,7 @@ html[data-motion="still"][data-theme="gura"] body::before,html[data-motion="stil
   html[data-motion="still"][data-theme="gura"] header::before{display:none}
 
 /* ===== Neon: a terminal at night. Near-black, purple / cyan / pink neon, the title as a shell prompt with a blinking
-   cursor, section labels colour-coded like a prompt, scanlines. Always dark. Original; no artwork. ===== */
+   cursor, section labels colour-coded like a prompt, optional scanlines (📺). Always dark. Original; no artwork. ===== */
 .cutie.logo-neon{display:none}
 html[data-theme="neon"] .cutie.logo-bubbles{display:none}
 html[data-theme="neon"] .cutie.logo-neon{display:block;filter:drop-shadow(0 0 6px rgba(168,85,247,.7))}
@@ -234,7 +234,9 @@ html[data-theme="neon"] body{font-family:"Space Grotesk",system-ui,sans-serif;co
   linear-gradient(rgba(124,108,220,.055) 1px,transparent 1px) 0 0/100% 34px,
   linear-gradient(90deg,rgba(124,108,220,.055) 1px,transparent 1px) 0 0/34px 100%,
   var(--bg);background-attachment:fixed}
-html[data-theme="neon"] body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.5;
+html:not([data-theme="neon"]) #scan-btn{display:none}
+#scan-btn.off{opacity:.45}
+html[data-theme="neon"][data-scan="on"] body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.5;
   background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}
 html[data-theme="neon"] h1,html[data-theme="neon"] h2,html[data-theme="neon"] .big,html[data-theme="neon"] .tc b,html[data-theme="neon"] .pill,
 html[data-theme="neon"] .tag,html[data-theme="neon"] .kpi .kv2,html[data-theme="neon"] button{font-family:var(--mono)}

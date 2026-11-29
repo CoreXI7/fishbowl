@@ -177,6 +177,24 @@ addEventListener("keydown", e => { if (e.key.toLowerCase() === "m" && noTyping(e
 matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => { applyMotion(); showMotion(); bubbles(); });
 showMotion();
 
+// Neon theme's CRT scanlines: off unless this browser turned them on (📺 button / L key; the button only shows in Neon)
+function showScan() {
+  const on = document.documentElement.dataset.scan === "on";
+  $("scan-btn").setAttribute("aria-pressed", on);
+  $("scan-btn").classList.toggle("off", !on);
+  $("scan-btn").title = `Scanlines: ${on ? "on" : "off"}. Click to turn them ${on ? "off" : "on"} in this browser (L)`;
+}
+function nextScan() {
+  if (document.documentElement.dataset.theme !== "neon") return;
+  const on = document.documentElement.dataset.scan !== "on";
+  if (on) document.documentElement.dataset.scan = "on"; else delete document.documentElement.dataset.scan;
+  try { localStorage.setItem("scanlines", on ? "on" : "off"); } catch (e) { /* storage off: this page only */ }
+  showScan();
+}
+$("scan-btn").addEventListener("click", nextScan);
+addEventListener("keydown", e => { if (e.key.toLowerCase() === "l" && noTyping(e)) nextScan(); });
+showScan();
+
 
 $("signout").addEventListener("click", async () => {
   try { await postJSON("/api/logout", {}); } catch (e) { /* signed out either way */ }
