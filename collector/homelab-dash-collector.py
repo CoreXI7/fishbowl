@@ -1080,6 +1080,27 @@ def authelia_failures(container, timeout=30):
 
 
 MINERS = ("xmrig", "minerd", "cryptonight", "kdevtmpfsi", "kinsing", "kworkerds", "xmr-stak")
+
+
+def watch_hit(line, names, me, ignore=None):
+    """One "pid comm args" ps line -> its name if it mentions a watched name, else None.
+    Skips this collector itself (by PID) and command lines listed EXACTLY in process_watch_ignore
+    (your own scanner looking for a miner by name, e.g. `find / -name xmrig`)."""
+    f = line.split(None, 2)
+    if len(f) < 2 or f[0] == me:
+        return None
+    args = " ".join(f[2].split()) if len(f) > 2 else ""     # an empty argv prints only "pid comm": never crash on it
+    # skipped only when the WHOLE command line is listed AND the process name is that command's own (find, timeout),
+    # so a miner can't hide by copying the line while keeping its name
+    if args and args in (ignore if ignore is not None else watch_ignore()) and f[1] == os.path.basename(args.split()[0])[:15]:
+        return None
+    low = line.lower()
+    return f[1] if any(n.lower() in low for n in names) else None
+
+
+def watch_ignore():
+    v = SEC.get("process_watch_ignore", [])
+    return {" ".join(str(x).split()) for x in v} if isinstance(v, list) else set()
 LAST_TOP = []        # the 10 busiest processes from the latest security() round (shown in the Process watch details)
 TOP_AT = [0]         # ... and when they were measured
 
@@ -1120,10 +1141,10 @@ def security():
         count, recent = authelia_failures(authelia)
         s["authelia"] = {"failed_24h": count, "recent": recent}
     if SEC.get("process_watch", True):
-        procs = run(["ps", "-eo", "pid=,pcpu=,comm=,args=", "--sort=-pcpu"]).splitlines()
-        watch = tuple(m.lower() for m in SEC.get("bad_process_names", MINERS))   # (the ps line is compared lower-cased)
+        procs = run(["ps", "-eo", "pid=,comm=,args="]).splitlines()
+        watch = tuple(SEC.get("bad_process_names", MINERS))   # compared lower-cased
         me = str(os.getpid())                                 # by PID: a name check could be dodged by a process naming itself
-        found = [p.split(None, 3)[2] for p in procs if any(m in p.lower() for m in watch) and p.split(None, 1)[0] != me]
+        found = [h for h in (watch_hit(p, watch, me) for p in procs) if h]
         top = []
         snap = run(["top", "-b", "-n", "2", "-d", "1", "-o", "%CPU", "-w", "200"]).split("\n\n")
         rows = [l.split() for l in (snap[-1].splitlines() if snap else []) if re.match(r"\s*\d+ ", l)]
@@ -1700,8 +1721,7 @@ def procs_detail():
         return None
     names = list(SEC.get("bad_process_names", MINERS))
     me = str(os.getpid())
-    found = [clip(p.split(None, 2)[1], 40) for p in out(["ps", "-eo", "pid=,comm=,args="]).splitlines()
-             if len(p.split(None, 2)) > 1 and any(n in p.lower() for n in names) and p.split(None, 1)[0] != me]
+    found = [clip(h, 40) for h in (watch_hit(p, names, me) for p in out(["ps", "-eo", "pid=,comm=,args="]).splitlines()) if h]
     fresh = time.time() - TOP_AT[0] < 180
     d = {"names": names, "found": found, "top": list(LAST_TOP) if fresh else [], "top_at": int(TOP_AT[0]) or None,
          "checked": int(time.time()), "watcher": None}

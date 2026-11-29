@@ -35,6 +35,8 @@ authelia_container = ""
 # Flag known crypto-miner process names and show the top CPU users.
 process_watch = true
 # bad_process_names = ["xmrig", "minerd", "kinsing"]
+# Exact command lines to skip (your own scanner searching for a miner by name). Must match the whole ps line.
+# process_watch_ignore = ["find / -xdev -name xmrig -type f"]
 # Flag any crontab change until you click "Looks good" on the dashboard.
 cron_watch = true
 # Show UFW / firewalld status.

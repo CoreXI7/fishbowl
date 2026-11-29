@@ -320,12 +320,28 @@ class Robust(unittest.TestCase):
 
     def test_process_names_with_capitals_match(self):
         real = self.col.run
-        self.col.run = lambda cmd, *a, **k: ("123 99.0 XMRig /opt/XMRig --donate-level 1\n" if cmd[0] == "ps" else "")
+        self.col.run = lambda cmd, *a, **k: ("123 XMRig /opt/XMRig --donate-level 1\n" if cmd[0] == "ps" else "")
         self.col.SEC.update(process_watch=True, bad_process_names=["XMRig"], cron_watch=False, firewall=False)
         try:
             self.assertEqual(self.col.security()["procs"]["found"], ["XMRig"])
         finally:
             self.col.run = real
+
+    def test_ignored_command_lines_are_skipped_exactly(self):
+        ps = ("10 find find /var/lib/docker -name  tcrond -type f\n"       # the watcher's own scan (extra space: still equal)
+              "11 find find /var/lib/docker -name tcrond -type f -delete\n"  # not listed: still reported
+              "12 tcrond /tmp/tcrond -o pool\n"
+              "13 xmrig find /var/lib/docker -name tcrond -type f\n"        # listed line, but the name isn't find's: reported
+              "14                 ?\n")                                       # empty argv + empty name: must not crash
+        real = self.col.run
+        self.col.run = lambda cmd, *a, **k: (ps if cmd[0] == "ps" else "")
+        self.col.SEC.update(process_watch=True, bad_process_names=["tcrond"], cron_watch=False, firewall=False,
+                            process_watch_ignore=["find /var/lib/docker -name tcrond -type f"])
+        try:
+            self.assertEqual(self.col.security()["procs"]["found"], ["find", "tcrond", "xmrig"])
+        finally:
+            self.col.run = real
+            self.col.SEC.pop("process_watch_ignore", None)
 
     def test_smart_json_that_isnt_an_object(self):
         real = self.col.run
