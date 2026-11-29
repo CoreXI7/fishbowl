@@ -239,7 +239,7 @@ body.wall .kpis{gap:10px}
 body.wall .kpi{padding:10px 12px 10px 16px}
 body.wall .kpi .kv2{font-size:28px}
 body.wall .kpi .kl{font-size:13px}
-body.wall #s-tor .tabs,body.wall .grp .app .nm,body.wall .cores,body.wall details,body.wall .req .ov,
+body.wall #s-tor .tabs,body.wall .grp .app .nm,body.wall details,body.wall .req .ov,
 body.wall .drv .md,body.wall .mascot .say,body.wall .mascot small,body.wall #banner[hidden]{display:none}
 body.wall .groups{gap:8px}
 body.wall .grp{padding:6px 6px 4px}
