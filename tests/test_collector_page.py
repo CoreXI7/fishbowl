@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 import unittest
 
@@ -559,10 +560,10 @@ class NoNameClash(unittest.TestCase):
         """The page-settings code added many module names; none may replace an existing one (PAGE, the memory page
         size, once got shadowed and broke the CPU/memory breakdown)."""
         col, _ = load_collector()
-        self.assertIsInstance(col.PAGE, int)
-        self.assertIsNotNone(col.USAGE.sample() or True)
-        import time as _t; _t.sleep(0.3)
-        self.assertIsInstance(col.USAGE.sample(), (dict, type(None)))
+        self.assertEqual(col.PAGE, os.sysconf("SC_PAGE_SIZE"))
+        self.assertIsNone(col.USAGE.sample(), "the first round has nothing to compare with")
+        time.sleep(0.3)
+        self.assertTrue(any(g["mem"] > 0 for g in col.USAGE.sample()["groups"]))
 
 
 class Toml(unittest.TestCase):

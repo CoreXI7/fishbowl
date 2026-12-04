@@ -129,10 +129,11 @@ class TransmissionClient(unittest.TestCase):
         self.assertEqual((t["category"], t["dlspeed"], t["progress"], t["eta"]), ("", 0, 1, 8640000))
 
     def test_non_dict_and_failed_replies(self):
-        for body in ([], "null", {"result": "error"}, {"result": "success", "arguments": []}):
+        for body, why in (([], "unexpected"), ("null", "unexpected"), ({"result": "success", "arguments": []}, "unexpected"),
+                          ({"result": "error", "arguments": {"downloadSpeed": 1}}, "refused"), ({"arguments": {}}, "refused")):
             up = Upstream({"/transmission/rpc": (200, {}, body)})
             try:
-                with self.assertRaises(ValueError, msg=repr(body)):
+                with self.assertRaisesRegex(ValueError, why, msg=repr(body)):
                     dlclients.Transmission(up.url).call("session-stats")
             finally:
                 up.close()
