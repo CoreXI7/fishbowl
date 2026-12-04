@@ -4,12 +4,14 @@
 Run all tests from the repo root:  python3 -m unittest discover -s tests
 Temporary files go to $TMPDIR (set it to somewhere that isn't /tmp if your host watches /tmp)."""
 import dataclasses
+import http.client
 import importlib.util
 import json
 import os
 import sys
 import tempfile
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +55,20 @@ def serve(handler, host="127.0.0.1"):
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://{host}:{srv.server_address[1]}"
+
+
+def post_raw(url, data=b"", length=None, ctype="application/json"):
+    """POST these bytes the way the dashboard's page does. length: the Content-Length to claim, whatever is sent.
+    Returns (status, JSON answer); no answer within 10 seconds is a TimeoutError."""
+    u = urllib.parse.urlsplit(url)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    try:
+        conn.request("POST", u.path, body=data, headers={"Content-Type": ctype, "Origin": f"http://{u.netloc}",
+                                                         "Content-Length": str(len(data) if length is None else length)})
+        r = conn.getresponse()
+        return r.status, json.loads(r.read())
+    finally:
+        conn.close()
 
 
 class Upstream:
