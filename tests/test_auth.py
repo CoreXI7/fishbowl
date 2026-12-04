@@ -10,8 +10,9 @@ import threading
 import time
 import unittest
 import urllib.parse
+from unittest import mock
 
-from helpers import ROOT, load_app, serve
+from helpers import ROOT, HoldFirst, load_app, serve
 
 PW = "plinth-marble-otter-cascade"
 
@@ -64,6 +65,14 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown()
         self.srv.server_close()
+
+    def next_step(self):
+        """Half a minute passes, so the authenticator shows its next code: by the clock, not by waiting. The server runs in
+        this process, so its time.time() (the only clock the sign-in goes by) moves with the test's."""
+        ahead, now = 31 - time.time() % 30, time.time
+        clock = mock.patch("time.time", lambda: now() + ahead)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def setup_code(self):
         return self.auth.new_setup_code()
@@ -479,7 +488,7 @@ class TwoStep(Base):
         code = self.auth.totp_code(secret, step)
         st, h, d = call(self.url + "/api/login/code", "POST", {"code": code}, cookie=pre)
         if st != 200:   # the clock may not have moved: wait for the next step
-            time.sleep(31 - time.time() % 30)
+            self.next_step()
             st, h, d = self.login()
             pre = cookie_of(h, "fishbowl-pre")
             code = self.auth.totp_code(secret, int(time.time() // 30))
@@ -651,29 +660,25 @@ class Hardening(Base):
     def test_a_recovery_code_used_twice_at_once_works_once(self):
         c = self.create()
         TwoStep.turn_on(self, c)
-        rec = None
-        for f in ("recovery",):
-            pass
         st, _, d = call(self.url + "/api/account/recovery", "POST", {"password": PW, "code": "000000"}, cookie=self.cookie)
         self.assertEqual(st, 403)
         # fresh codes to race with (the turn_on ones were shown once; make new ones with an authenticator code)
         secret = json.load(open(self.auth.AUTH_FILE))["totp"]["secret"]
-        time.sleep(max(0, 31 - time.time() % 30))
+        self.next_step()
         st, _, d = call(self.url + "/api/account/recovery", "POST",
                         {"password": PW, "code": self.auth.totp_code(secret, int(time.time() // 30))}, cookie=self.cookie)
         self.assertEqual(st, 200, d)
         rec = d["recovery"][0]
         pres = []
-        for _ in range(4):
+        for _ in range(2):
             self.app.THROTTLE.ip_ok("127.0.0.1")
             self.app.ACCOUNT.update(lambda x: x.update(failures=0, last_fail=0))
             pres.append(cookie_of(self.login()[1], "fishbowl-pre"))
         out = []
-        ts = [threading.Thread(target=lambda pc=pc: out.append(call(self.url + "/api/login/code", "POST", {"code": rec}, cookie=pc)[0]))
-              for pc in pres]
-        [t.start() for t in ts]
-        [t.join() for t in ts]
-        self.assertEqual(out.count(200), 1, out)
+        hold = self.app.web._try_lock = HoldFirst(self.app.web._try_lock, self.auth.rc_hash)   # (hashed once the list is read)
+        self.auth.rc_hash = hold.fn
+        hold.run(*[lambda pc=pc: out.append(call(self.url + "/api/login/code", "POST", {"code": rec}, cookie=pc)[0]) for pc in pres])
+        self.assertEqual(sorted(out), [200, 401])
 
     def test_password_change_ends_trusted_devices_too(self):
         c = self.create()
@@ -691,10 +696,10 @@ class RoundOne(Base):
     """The first review round's findings (security review, pen test, UX review), one test each."""
 
     def code_now(self, secret, after=0):
-        """A code newer than step `after` (each code works once): waits for the next step when needed."""
+        """A code newer than step `after` (each code works once): on to the next step when needed."""
         step = int(time.time() // 30)
         if step <= after:
-            time.sleep(31 - time.time() % 30)
+            self.next_step()
             step = int(time.time() // 30)
         return self.auth.totp_code(secret, step), step
 
@@ -1052,8 +1057,8 @@ class RoundTwo(Base):
         pre = cookie_of(self.login()[1], "fishbowl-pre")         # the owner: one typo, then right
         call(self.url + "/api/login/code", "POST", {"code": "111111"}, cookie=pre)
         self.app.THROTTLE.ip_ok("127.0.0.1")
-        while int(time.time() // 30) <= step:
-            time.sleep(1)
+        if int(time.time() // 30) <= step:
+            self.next_step()
         st, _, d = call(self.url + "/api/login/code", "POST", {"code": self.auth.totp_code(secret, int(time.time() // 30))}, cookie=pre)
         self.assertEqual(st, 200, d)
         self.assertEqual(d["notice"].get("code"), 2, "forgiven only in the owner's trusted browser: this one isn't one")
