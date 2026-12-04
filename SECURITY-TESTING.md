@@ -12,7 +12,7 @@ research, or usability. This is **not** a paid outside audit. If you find someth
 **What you can re-run.** Every finding below was fixed together with a test that failed before the fix:
 
 ```sh
-python3 -m unittest discover -s tests       # 430+ tests, stdlib only; page tests use headless Chrome if installed
+python3 -m unittest discover -s tests       # over 550 tests, stdlib only; page tests use headless Chrome if installed
 ```
 
 **Why the attack scripts aren't in the repo.** The reviewers wrote about 1,500 scripts. They aren't published because:

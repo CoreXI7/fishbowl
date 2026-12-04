@@ -6,7 +6,8 @@ How Fishbowl 1.0 was tested, what came out of it, and what wasn't covered. Every
 ## Run the tests yourself
 
 ```sh
-python3 -m unittest discover -s tests       # stdlib only, ~5 minutes; page tests use headless Chrome if installed
+python3 -m unittest discover -s tests       # stdlib only, ~4 minutes; page tests use headless Chrome if
+                                            # installed, the certificate tests the openssl command
 ```
 
 GitHub runs the same suite on every push and pull request ([CI](.github/workflows/ci.yml)), and also builds the image
@@ -15,7 +16,7 @@ and starts it hardened to check it answers. A version tag publishes the image on
 Nothing real is contacted: fake qBittorrent, Seerr, Tautulli and web apps (`tests/helpers.py`) stand in for the real
 ones, and test servers bind `127.0.0.1` only. Run them as a normal user, not root: root ignores file permissions, so
 the tests that simulate "can't write here" can't work as root (they skip themselves). The reference runtime is Python
-3.12 (the Docker image pins 3.12.16); the whole suite takes about 5 minutes. Result for 1.0: **357 tests, all passing**, on Python 3.12.
+3.12 (the Docker image pins 3.12.16); the whole suite takes about 4 minutes. **Over 550 tests, all passing** (1.0 had 357).
 
 ## What's tested, and how
 
