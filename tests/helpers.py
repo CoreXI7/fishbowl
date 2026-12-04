@@ -71,6 +71,40 @@ def post_raw(url, data=b"", length=None, ctype="application/json"):
         conn.close()
 
 
+class HoldFirst:
+    """Two at once, without luck: fn and lock, wrapped so the first caller of fn (which has read what it's about to change)
+    is held there until a second one waits for the lock, or got to fn too (so nothing keeps them apart)."""
+    def __init__(self, lock, fn):
+        self._lock, self._fn, self.first, self.second = lock, fn, threading.Event(), threading.Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.second.set()
+            self._lock.acquire()
+
+    def __exit__(self, *exc):
+        self._lock.release()
+
+    def fn(self, *args):
+        out = self._fn(*args)
+        if self.first.is_set():
+            self.second.set()
+        else:
+            self.first.set()
+            self.second.wait(10)
+        return out
+
+    def run(self, one, two):
+        """Start the first call, the second once the first is held, and wait for both. (Two, not more: a third could
+        find the lock taken by the second.)"""
+        threads = [threading.Thread(target=c, daemon=True) for c in (one, two)]
+        threads[0].start()
+        if not self.first.wait(10):
+            raise AssertionError("the first call never got to the held function")
+        threads[1].start()
+        [t.join(30) for t in threads]
+
+
 class Upstream:
     """A fake web service. routes: path (without query) -> (status, headers dict, body bytes|str|dict|list).
     Every request is recorded in .hits as (method, full path, headers), and its body (bytes) in .bodies."""

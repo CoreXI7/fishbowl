@@ -3,6 +3,7 @@ it, the "check through the proxy" list (was env-only), and a refused save that p
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -420,6 +421,51 @@ class SettingsText(unittest.TestCase):
         with self.assertRaises(Exception):
             app.cfgstore._write_json(app.cfgstore.SETTINGS_FILE, {"x": "\ud800"})
         self.assertEqual([f for f in os.listdir(folder) if f.startswith(".tmp-")], [])
+
+    def test_a_save_that_fails_anywhere_leaves_whole_files(self):
+        """The disk fills up (or the dashboard is stopped) during a save: settings.json and secrets.json are then each
+        the old one or the new one, never cut short. The save is tried again and again, failing one step later each time
+        (before and after every open, write, rename...), until one gets through."""
+        app = load_app()
+        self.addCleanup(setattr, os, "fsync", os.fsync)
+        os.fsync = lambda fd: None   # (it has its own test above, and 400 real ones take seconds)
+        files = (app.cfgstore.SECRETS_FILE, app.cfgstore.SETTINGS_FILE)
+        old, new = {"x": "old " * 5000}, {"x": "new " * 5000}   # (bigger than a write buffer)
+
+        def save_failing_at(n):
+            """Returns whether it got that far."""
+            left = [n]
+
+            def step(frame, event, arg):
+                where = getattr(arg, "__module__", None) or type(getattr(arg, "__self__", None)).__module__
+                if event in ("c_call", "c_return") and where in ("posix", "_io"):   # (os.* and what's done on an open file)
+                    left[0] -= 1
+                    if left[0] == 0:
+                        sys.setprofile(None)
+                        raise OSError(28, "No space left on device")
+            sys.setprofile(step)
+            try:
+                app.cfgstore.save(new, new)
+            except OSError:
+                pass
+            finally:
+                sys.setprofile(None)
+            return left[0] <= 0
+
+        def on_disk(path):
+            with open(path) as f:
+                return {json.dumps(old, indent=2): "old", json.dumps(new, indent=2): "new"}.get(f.read(), "cut short")
+        app.cfgstore.save(old, old)
+        n, seen = 1, set()
+        while save_failing_at(n):
+            now = tuple(map(on_disk, files))
+            self.assertNotIn("cut short", now, f"secrets.json, settings.json after failing at step {n}")
+            seen.add(now)
+            if "new" in now:
+                app.cfgstore.save(old, old)
+            n += 1
+        self.assertLessEqual({("old", "old"), ("new", "new")}, seen, "it failed both before and after the files were replaced")
+
 
 class OddFields(unittest.TestCase):
     def test_non_text_fields_are_a_400_not_a_502(self):

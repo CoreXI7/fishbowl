@@ -5,6 +5,8 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -492,6 +494,56 @@ class Mounts(unittest.TestCase):
                 "11 1 0:41 /data /data rw - btrfs /dev/sdb rw",
                 "12 1 8:2 /srv/www /srv/www ro - ext4 /dev/nvme0n1p2 rw"]) + "\n")
         self.assertEqual(col.real_mounts(info), ["/", "/data", "/home", "/media/me/big disk", "/mnt/data"])
+
+
+# `--apply --undo` in a process of its own, as on a host. Says "waiting" when it finds the lock taken, "done" at the end.
+UNDO = """
+import contextlib, sys
+from helpers import load_source
+col = load_source("collector_undo", sys.argv[1])
+col._confirm = lambda question: True
+col.restart_service = lambda: None
+flock = col.fcntl.flock
+
+def watched(fd, how):
+    try:
+        flock(fd, how | col.fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("waiting", file=sys.__stdout__, flush=True)
+        flock(fd, how)
+col.fcntl.flock = watched
+with contextlib.redirect_stdout(sys.stderr):
+    col.cli_undo()
+print("done", flush=True)
+"""
+
+
+class OneAtATime(unittest.TestCase):
+    def test_an_undo_while_the_service_saves_stays_undone(self):
+        """The service reads page-state.json, changes it and writes it back. An --undo in between must wait, or the
+        service puts back what the person just dropped. The service is held right before its write until the undo waits
+        or is through."""
+        col, _ = load_collector(BASE)
+        send(col, {"interval": ch(5, 7)})
+        col.page_round(DET)
+        self.assertEqual(col.CFG["interval"], 7)
+        send(col, {"gpu": ch(None, False)})
+        write, undo, said = col.write_root_only, [], []
+
+        def held(*args):
+            if not undo:
+                undo.append(subprocess.Popen([sys.executable, "-c", UNDO, COLLECTOR], text=True, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "tests")}))
+                said.append(undo[0].stdout.readline())
+            write(*args)
+        col.write_root_only = held
+        col.page_round(DET)
+        col.write_root_only = write
+        out, _ = undo[0].communicate(timeout=30)
+        self.assertTrue((said[0] + out).endswith("done\n"), (said, out))
+        self.assertFalse(os.path.exists(col.PAGE_STATE_FILE), "the service wrote the dropped settings back")
+        col.page_round(DET)
+        self.assertEqual(col.CFG["interval"], 5, "collector.toml's own value again")
 
 
 class Startup(unittest.TestCase):
