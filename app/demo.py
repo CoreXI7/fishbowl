@@ -326,7 +326,34 @@ def monitor():
                 {"name": "downloads", "kind": "container", "cpu": round(wobble(2.5, 2, 20), 1)},
                 {"name": "kernel threads", "kind": "kernel", "cpu": 0.8}, {"name": "photos", "kind": "container", "cpu": 0.6},
                 {"name": "python3", "kind": "process", "cpu": 0.3}, {"name": "proxy", "kind": "container", "cpu": 0.2}],
+        "local_name": "server",
+        "peer": demo_peer(),
     }
+
+
+def demo_peer():
+    """A fake second machine (a 16-core gaming PC) for the demo's 2 x 2 monitoring layout."""
+    game = wobble(38, 18, 12)
+    threads = [{"use": round(min(100, max(0, wobble(game * (1.6 if i % 16 < 6 else 0.5), 15, 7 + i))), 1),
+                "mhz": int(wobble(5150, 300, 9 + i)), "group": i % 16 // 8, "core": i % 16, "smt": i >= 16}
+               for i in range(32)]
+    return {"name": "gaming-pc", "offline": False,
+            "cpu": {"model": "AMD Ryzen 9 7950X3D 16-Core Processor", "short": "Ryzen 9 7950X3D", "pct": round(game, 1),
+                    "user": round(game * 0.85, 1), "system": round(game * 0.12, 1), "iowait": 0.2, "threads": threads,
+                    "temps": [{"label": "CPU", "c": round(wobble(72, 6, 13), 1), "warn": 80, "crit": 90},
+                              {"label": "CPU CCD1", "c": round(wobble(68, 6, 14), 1), "warn": 80, "crit": 90},
+                              {"label": "CPU CCD2", "c": round(wobble(55, 4, 15), 1), "warn": 80, "crit": 90}],
+                    "power_w": None, "power_limit_w": None, "load": [6.2, 5.8, 4.9], "nthreads": 32,
+                    "psi_some10": round(wobble(3, 2, 16), 2), "mem_total": 68_719_476_736, "mem_avail": 41_000_000_000},
+            "gpu": {"name": "NVIDIA GeForce RTX 4080", "util": round(wobble(88, 9, 17)), "mem_util": round(wobble(45, 10, 18)),
+                    "enc": 0, "dec": 0, "sessions": 0, "mem_used": 10937, "mem_total": 16376,
+                    "temp": round(wobble(66, 4, 19)), "fan": round(wobble(58, 6, 20)), "power": round(wobble(285, 30, 21), 1),
+                    "power_limit": 320, "clk_gr": int(wobble(2700, 80, 22)), "clk_gr_max": 3105, "clk_mem": 11201,
+                    "clk_mem_max": 11201, "pstate": 0, "throttle": ["power-cap"], "age": 1.1, "fast": True},
+            "top": [{"name": "Game.exe", "kind": "process", "cpu": round(wobble(30, 10, 23), 1)},
+                    {"name": "steamwebhelper", "kind": "process", "cpu": 1.4}, {"name": "pipewire", "kind": "process", "cpu": 0.6},
+                    {"name": "kwin_wayland", "kind": "process", "cpu": 0.5}, {"name": "firefox", "kind": "process", "cpu": 0.4},
+                    {"name": "discord", "kind": "process", "cpu": 0.3}]}
 
 
 # The collector's side of the settings page (the real one comes from hw.json's "collector" block).

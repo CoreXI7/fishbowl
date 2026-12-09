@@ -883,6 +883,7 @@ def live():
 
 GPU_FAST_FILE = os.path.join(os.path.dirname(HW_FILE), "gpu.json")   # the collector's 2 s GPU reading while the page is open
 MONITOR_OPEN = os.path.join(REQ_DIR, "monitor-open")                  # touched so the collector starts that reading
+PEER_FILE = os.path.join(cfgstore.DATA_DIR, "peer-monitor.json")              # a second machine's numbers (peer/peer-pull.py writes it)
 _mon_prev = {"stat": None, "touched": float("-inf"), "last": float("-inf")}
 _mon_cpu_prev = {}            # its own /proc/stat deltas, so /api/live and /api/system aren't skewed
 THROTTLE_BITS = ((0x1, "idle"), (0x2, "app-clocks"), (0x4, "power-cap"), (0x8, "hw-slowdown"), (0x10, "sync-boost"),
@@ -919,19 +920,70 @@ def cpu_pressure():
         return None
 
 
+def _gpu_clean(g):
+    """A GPU reading (collector gpu.json or a peer's) reduced to bounded numbers + a short name; None if it isn't one."""
+    if not isinstance(g, dict) or not isinstance(g.get("name"), str):
+        return None
+    bits = _num(g.get("throttle_bits"), 0, 2 ** 32)
+    out = {k: _num(g.get(k)) for k in ("util", "mem_util", "enc", "dec", "sessions", "mem_used", "mem_total", "temp", "fan",
+                                       "power", "power_limit", "clk_gr", "clk_gr_max", "clk_mem", "clk_mem_max", "pstate")}
+    out.update(name=g["name"][:80], throttle=None if bits is None else [w for b, w in THROTTLE_BITS if int(bits) & b])
+    return out
+
+
+def _str(v, n):
+    return v[:n] if isinstance(v, str) else ""
+
+
+def monitor_peer():
+    """The second machine's numbers (SPEC-monitoring.md "Second machine"): None without a usable file, {"name", "offline"}
+    when it is older than 10 s, else the same shape as /api/monitor's cpu/gpu/top with every value bounded."""
+    try:
+        st = os.lstat(PEER_FILE)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 512 * 1024:
+            return None
+        fd = os.open(PEER_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            p = json.loads(f.read(512 * 1024 + 1))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+        return None
+    name, local = p["name"][:40], _str(p.get("local_name"), 40)
+    age = time.time() - (_num(p.get("at"), -1e12, 1e12) or 0)
+    d = p.get("data")
+    if not 0 <= age <= 10 or not isinstance(d, dict):
+        return {"name": name, "local_name": local, "offline": True}
+    c = d.get("cpu") if isinstance(d.get("cpu"), dict) else {}
+    threads = [{"use": _num(t.get("use"), 0, 100), "mhz": _num(t.get("mhz"), 0, 20000), "group": _num(t.get("group"), 0, 64),
+                "core": _num(t.get("core"), 0, 4096), "smt": t.get("smt") is True}
+               for t in (c.get("threads") if isinstance(c.get("threads"), list) else [])[:256] if isinstance(t, dict)]
+    temps = [{"label": _str(t.get("label"), 20), "c": _num(t.get("c"), -50, 150), "warn": _num(t.get("warn"), 0, 150),
+              "crit": _num(t.get("crit"), 0, 150)}
+             for t in (c.get("temps") if isinstance(c.get("temps"), list) else [])[:12] if isinstance(t, dict)]
+    load = c.get("load") if isinstance(c.get("load"), list) else []
+    top = [{"name": _str(t.get("name"), 60), "kind": _str(t.get("kind"), 12), "cpu": _num(t.get("cpu"), 0, 100)}
+           for t in (d.get("top") if isinstance(d.get("top"), list) else [])[:6] if isinstance(t, dict)]
+    return {"name": name, "local_name": local, "offline": False,
+            "cpu": {"model": _str(c.get("model"), 80), "short": _str(c.get("short"), 80),
+                    **{k: _num(c.get(k), 0, 100) for k in ("pct", "user", "system", "iowait", "psi_some10")},
+                    "threads": threads, "temps": temps, "nthreads": len(threads),
+                    "power_w": _num(c.get("power_w"), 0, 5000), "power_limit_w": _num(c.get("power_limit_w"), 0, 5000),
+                    "load": [_num(x, 0, 100000) for x in load[:3]],
+                    "mem_total": _num(c.get("mem_total")), "mem_avail": _num(c.get("mem_avail"))},
+            "gpu": (lambda g: g and {**g, "fast": True, "age": round(age, 1)})(_gpu_clean(d.get("gpu"))),
+            "top": [t for t in top if t["cpu"] is not None]}
+
+
 def monitor_gpu(hw):
     """The collector's fast GPU reading when it is fresh (< 6 s), else hw.json's 10 s one without clocks/throttle."""
     try:
         if time.time() - os.stat(GPU_FAST_FILE).st_mtime < 6:
             with open(GPU_FAST_FILE) as f:
                 g = json.load(f)
-            if isinstance(g, dict) and isinstance(g.get("name"), str):
-                bits = _num(g.get("throttle_bits"), 0, 2 ** 32)
-                out = {k: _num(g.get(k)) for k in ("util", "mem_util", "enc", "dec", "sessions", "mem_used", "mem_total",
-                                                   "temp", "fan", "power", "power_limit", "clk_gr", "clk_gr_max", "clk_mem",
-                                                   "clk_mem_max", "pstate")}
-                out.update(name=g["name"][:80], age=round(max(0.0, time.time() - (_num(g.get("at")) or 0)), 1), fast=True,
-                           throttle=None if bits is None else [w for b, w in THROTTLE_BITS if int(bits) & b])
+            out = _gpu_clean(g)
+            if out:
+                out.update(age=round(max(0.0, time.time() - (_num(g.get("at")) or 0)), 1), fast=True)
                 return out
     except (OSError, ValueError):
         pass
@@ -1002,7 +1054,11 @@ def monitor():
     usage = hw.get("usage") if isinstance(hw.get("usage"), dict) else {}
     top = sorted((g for g in usage.get("groups") or [] if isinstance(g, dict) and _num(g.get("cpu")) is not None),
                  key=lambda g: -g["cpu"])[:6]
-    return {
+    try:
+        peer = monitor_peer()
+    except Exception:                       # the second machine's data must never break this server's own view
+        peer = None
+    out = {
         "ts": now,
         "cpu": {"model": cpu_model_full() or cpu_model(), "short": cpu_model(), "pct": cpus.get("cpu") if fresh else None,
                 "user": user, "system": system, "iowait": iowait, "threads": threads,
@@ -1013,6 +1069,10 @@ def monitor():
         "gpu": monitor_gpu(hw),
         "top": [{"name": str(g.get("name", ""))[:60], "kind": str(g.get("kind", ""))[:12], "cpu": g["cpu"]} for g in top],
     }
+    if peer:
+        out["local_name"] = peer.pop("local_name")
+        out["peer"] = peer
+    return out
 
 
 # ---------- qBittorrent ----------

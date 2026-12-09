@@ -6,13 +6,16 @@
   var POLL_URL = "/api/monitor";
   var POLL_MS = 1000;
   var hist = Object.create(null);
-  var maxCpuMhz = null;
+  var maxMhz = Object.create(null);   /* highest clock seen, per machine */
+  var P = "";                          /* id + history prefix: "" = this server, "p-" = the second machine */
+  var peerShown = false;
+  var peerTpl = [];                    /* pristine copies of the CPU and GPU sections, cloned before the first render */
   var failures = 0;
   var timer = null;
   var inFlight = false;
 
   function $(id) {
-    return document.getElementById(id);
+    return document.getElementById(P + id);
   }
 
   function num(v) {
@@ -44,17 +47,17 @@
   function histPush(key, v) {
     var n = num(v);
     if (n === null) return;
-    var a = hist[key];
+    var a = hist[P + key];
     if (!a) {
       a = [];
-      hist[key] = a;
+      hist[P + key] = a;
     }
     a.push(n);
     if (a.length > SLOTS) a.splice(0, a.length - SLOTS);
   }
 
   function histMax(key) {
-    var a = hist[key];
+    var a = hist[P + key];
     if (!a || !a.length) return null;
     var m = -Infinity;
     for (var i = 0; i < a.length; i++) {
@@ -155,9 +158,9 @@
       });
     }
 
-    c.key = key;
+    c.key = P + key;
 
-    var arr = hist[key] || [];
+    var arr = hist[c.key] || [];
     var n = arr.length;
     var start = SLOTS - n;
     var pts = [];
@@ -247,7 +250,7 @@
     var poly = svg.__monPoly;
     if (!poly) return;
 
-    var src = hist[key] || [];
+    var src = hist[P + key] || [];
     var values = src.slice(-60);
     var pts = [];
 
@@ -406,7 +409,7 @@
       powerSub = "limit " + fmt(limit, 0) + " W";
     } else {
       denom = Math.max((peak === null ? 0 : peak) * 1.15, 120);
-      powerSub = "peak " + fmt(peak, 0) + " W";
+      powerSub = peak === null ? "not readable on this machine" : "peak " + fmt(peak, 0) + " W";
     }
     tile("t-cpu-power", {
       label: "Package power",
@@ -469,7 +472,8 @@
       count++;
       if (curMax === null || mhz > curMax) curMax = mhz;
     }
-    if (curMax !== null) maxCpuMhz = maxCpuMhz === null ? curMax : Math.max(maxCpuMhz, curMax);
+    if (curMax !== null) maxMhz[P] = maxMhz[P] === undefined ? curMax : Math.max(maxMhz[P], curMax);
+    var maxCpuMhz = maxMhz[P] === undefined ? null : maxMhz[P];
     var avgMhz = count ? sum / count : null;
     tile("t-cpu-clock", {
       label: "Clock",
@@ -627,6 +631,7 @@
   /* ---------------------------------------------------------------- */
 
   function renderTop(top) {
+    if (P) setText("cpu-top-note", "refreshed every 2 s");
     var list = $("cpu-top");
     if (!list) return;
 
@@ -864,22 +869,98 @@
   /* Render / poll                                                     */
   /* ---------------------------------------------------------------- */
 
-  function render(d) {
-    d = d || {};
+  function renderMachine(m) {
     try {
-      renderCpu(d.cpu);
+      renderCpu(m.cpu);
     } catch (e) {
       /* one bad CPU field must not stop the page */
     }
     try {
-      renderGpu(d.gpu);
+      renderGpu(m.gpu);
     } catch (e) {
       /* one bad GPU field must not stop the page */
     }
     try {
-      renderTop(d.top);
+      renderTop(m.top);
     } catch (e) {
       /* ignore */
+    }
+  }
+
+  /* Copy the CPU and GPU sections before anything is drawn into them, ids (and the ids they point at) prefixed "p-". */
+  function keepPeerTemplates() {
+    ["mon-cpu", "mon-gpu"].forEach(function (id) {
+      var src = document.getElementById(id);
+      if (!src) return;
+      var copy = src.cloneNode(true);
+      [copy].concat(Array.prototype.slice.call(copy.querySelectorAll("[id],[aria-labelledby]"))).forEach(function (el) {
+        if (el.id) el.id = "p-" + el.id;
+        var lb = el.getAttribute("aria-labelledby");
+        if (lb) el.setAttribute("aria-labelledby", "p-" + lb);
+      });
+      peerTpl.push(copy);
+    });
+  }
+
+  function hostTag(section, name) {
+    if (!section) return;
+    var head = section.querySelector(".mon-head");
+    if (!head) return;
+    var tag = head.querySelector(".mon-host");
+    if (!tag) {
+      tag = document.createElement("span");
+      tag.className = "mon-host";
+      head.insertBefore(tag, head.firstChild);
+    }
+    tag.textContent = name;
+  }
+
+  /* Second machine: CPUs side by side on top, GPUs below (the grid order comes from CSS). */
+  function showPeer(d) {
+    var main = document.getElementById("mon");
+    if (!peerShown && main && peerTpl.length === 2) {
+      main.appendChild(peerTpl[0]);
+      main.appendChild(peerTpl[1]);
+      main.classList.add("mon-two");
+      peerShown = true;
+    }
+    if (!peerShown) return;
+    var p = d.peer;
+    var name = typeof p.name === "string" && p.name ? p.name : (peerTpl[0].querySelector(".mon-host") || {}).textContent || "";
+    var local = typeof d.local_name === "string" && d.local_name ? d.local_name : "This server";
+    hostTag(document.getElementById("mon-cpu"), local);
+    hostTag(document.getElementById("mon-gpu"), local);
+    hostTag(peerTpl[0], name);
+    hostTag(peerTpl[1], name);
+    peerTpl.forEach(function (s) { s.classList.toggle("mon-peer-off", !!p.offline); });
+    if (p.offline) {
+      peerTpl.forEach(function (s) {
+        var model = s.querySelector(".mon-model");
+        if (model) model.textContent = "offline";
+      });
+      return;
+    }
+    P = "p-";
+    try {
+      renderMachine(p);
+    } finally {
+      P = "";
+    }
+  }
+
+  function render(d) {
+    d = d || {};
+    P = "";
+    renderMachine(d);
+    if (peerShown && !(d.peer && typeof d.peer === "object")) {
+      d.peer = { name: "", offline: true };   /* the peer's file went away: dim its panes, don't freeze them */
+    }
+    if (d.peer && typeof d.peer === "object") {
+      try {
+        showPeer(d);
+      } catch (e) {
+        P = "";
+      }
     }
   }
 
@@ -947,6 +1028,8 @@
         schedule();
       });
   }
+
+  keepPeerTemplates();
 
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {
