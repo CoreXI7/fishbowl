@@ -305,6 +305,30 @@ def live():
                    "disks": sorted(disks, key=lambda d: -d["busy"])}}
 
 
+def monitor():
+    """Fake /api/monitor for the demo (SPEC-monitoring.md): an 8-core / 16-thread CPU and a GTX 1660 with a transcode."""
+    s = live()
+    g = s["gpu"] or {}
+    user = round(wobble(9, 6, 40), 1)
+    return {
+        "ts": time.time(),
+        "cpu": {"model": "AMD Ryzen 7 5700G with Radeon Graphics", "short": s["cpu_model"], "pct": s["cpu"],
+                "user": user, "system": round(wobble(3, 2, 25), 1), "iowait": round(wobble(1, 1, 33), 1),
+                "threads": s["threads"], "temps": [t for t in s["temps"]["cells"] if t["label"].startswith("CPU")],
+                "power_w": s["power"]["pkg_w"], "power_limit_w": s["power"]["limit_w"], "load": s["load"], "nthreads": 16,
+                "psi_some10": round(wobble(1.5, 1.4, 50), 2), "mem_total": s["mem_total"], "mem_avail": s["mem_avail"]},
+        "gpu": {"name": g.get("name", "NVIDIA GeForce GTX 1660"), "util": g.get("util"), "mem_util": round(wobble(12, 8, 30)),
+                "enc": g.get("enc"), "dec": g.get("dec"), "sessions": 1, "mem_used": g.get("mem_used"), "mem_total": g.get("mem_total"),
+                "temp": g.get("temp"), "fan": g.get("fan"), "power": g.get("power"), "power_limit": 120,
+                "clk_gr": int(wobble(1530, 250, 20)), "clk_gr_max": 2145, "clk_mem": 4001, "clk_mem_max": 4001, "pstate": 2,
+                "throttle": [], "age": 1.2, "fast": True},
+        "top": [{"name": "media-server", "kind": "container", "cpu": round(wobble(6, 4, 30), 1)},
+                {"name": "downloads", "kind": "container", "cpu": round(wobble(2.5, 2, 20), 1)},
+                {"name": "kernel threads", "kind": "kernel", "cpu": 0.8}, {"name": "photos", "kind": "container", "cpu": 0.6},
+                {"name": "python3", "kind": "process", "cpu": 0.3}, {"name": "proxy", "kind": "container", "cpu": 0.2}],
+    }
+
+
 # The collector's side of the settings page (the real one comes from hw.json's "collector" block).
 COLLECTOR = {
     "installed": True, "supported": True, "error": "", "wanted": {}, "pending": [], "pending_values": {}, "rejected": [],

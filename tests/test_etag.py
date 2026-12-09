@@ -17,7 +17,7 @@ class ETag(unittest.TestCase):
         cls.srv.shutdown()
 
     def test_revalidation(self):
-        for path in ("/", "/settings", "/style.css", "/themes.css", "/fonts.css", "/js/core.js", "/js/theme-boot.js"):
+        for path in ("/", "/settings", "/monitoring", "/monitoring.css", "/js/monitoring.js", "/style.css", "/themes.css", "/fonts.css", "/js/core.js", "/js/theme-boot.js"):
             r = urllib.request.urlopen(self.url + path)
             tag = r.headers["ETag"]
             self.assertTrue(tag, path)

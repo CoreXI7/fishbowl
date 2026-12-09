@@ -216,7 +216,7 @@ class Primitives(unittest.TestCase):
 
 class Gate(Base):
     def test_everything_is_locked_until_signed_in(self):
-        for p in ("/", "/settings"):
+        for p in ("/", "/settings", "/monitoring"):
             st, h, _ = call(self.url + p)
             self.assertEqual((st, h.get("location")), (303, "/login?next=" + p))
         for p in ("/api/settings", "/api/system", "/api/services", "/api/account", "/api/security/detail", "/uploads/x.png",
@@ -248,7 +248,7 @@ class Gate(Base):
         self.create()
         st, h, d = self.login()
         c = cookie_of(h)
-        for nxt, want in (("//evil.example", "/"), ("https://evil.example", "/"), ("/settings", "/settings"),
+        for nxt, want in (("//evil.example", "/"), ("https://evil.example", "/"), ("/settings", "/settings"), ("/monitoring", "/monitoring"),
                           ("/\\evil.example", "/"), ("javascript:alert(1)", "/"), ("/api/settings", "/")):
             st, h, _ = call(self.url + "/login?next=" + urllib.parse.quote(nxt), cookie=c)
             self.assertEqual((st, h.get("location")), (303, want), nxt)

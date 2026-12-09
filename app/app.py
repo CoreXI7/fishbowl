@@ -12,6 +12,7 @@ import hmac
 import http.client
 import http.cookiejar
 import ipaddress
+import functools
 import json
 import os
 import re
@@ -85,7 +86,7 @@ FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "Forward
 # is_private also counts TEST-NETs, 6to4/Teredo, 0.0.0.0, 240/4 and more.
 OWN_NETWORKS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
                                                    "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128")]
-_NEXT_RE = re.compile(r"/(?:settings)?(?:\?[A-Za-z0-9_=&-]{1,100})?")
+_NEXT_RE = re.compile(r"/(?:settings|monitoring)?(?:\?[A-Za-z0-9_=&-]{1,100})?")
 
 
 def safe_next(n):
@@ -875,6 +876,142 @@ def live():
         "mem_total": mem["MemTotal"], "mem_avail": mem["MemAvailable"],
         "load": [float(x) for x in open("/proc/loadavg").read().split()[:3]],
         "power": hw.get("power"), "gpu": hw.get("gpu"), "io": disk_io(names),
+    }
+
+
+# ---------- monitoring page (/monitoring + /api/monitor, SPEC-monitoring.md) ----------
+
+GPU_FAST_FILE = os.path.join(os.path.dirname(HW_FILE), "gpu.json")   # the collector's 2 s GPU reading while the page is open
+MONITOR_OPEN = os.path.join(REQ_DIR, "monitor-open")                  # touched so the collector starts that reading
+_mon_prev = {"stat": None, "touched": float("-inf"), "last": float("-inf")}
+_mon_cpu_prev = {}            # its own /proc/stat deltas, so /api/live and /api/system aren't skewed
+THROTTLE_BITS = ((0x1, "idle"), (0x2, "app-clocks"), (0x4, "power-cap"), (0x8, "hw-slowdown"), (0x10, "sync-boost"),
+                 (0x20, "sw-thermal"), (0x40, "hw-thermal"), (0x80, "power-brake"), (0x100, "display-clocks"))
+
+
+def _num(v, lo=0, hi=10 ** 15):
+    """A JSON number inside [lo, hi], else None (the page shows "–")."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def cpu_split():
+    """user / system / I/O wait as % of the whole CPU since the previous call (None on the first)."""
+    with open("/proc/stat") as f:
+        v = list(map(int, f.readline().split()[1:9]))     # user nice system idle iowait irq softirq steal
+    prev, _mon_prev["stat"] = _mon_prev["stat"], v
+    if not prev:
+        return None, None, None
+    d = [a - b for a, b in zip(v, prev)]
+    total = sum(d)
+    if total <= 0:
+        return None, None, None
+    pct = lambda x: round(100 * x / total, 1)
+    return pct(d[0] + d[1]), pct(d[2] + d[5] + d[6]), pct(d[4])
+
+
+def cpu_pressure():
+    """PSI "some avg10" for the CPU: % of the last 10 s in which a task waited for a CPU (None without PSI)."""
+    try:
+        with open("/proc/pressure/cpu") as f:
+            m = re.search(r"some avg10=([\d.]+)", f.read())
+        return float(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return None
+
+
+def monitor_gpu(hw):
+    """The collector's fast GPU reading when it is fresh (< 6 s), else hw.json's 10 s one without clocks/throttle."""
+    try:
+        if time.time() - os.stat(GPU_FAST_FILE).st_mtime < 6:
+            with open(GPU_FAST_FILE) as f:
+                g = json.load(f)
+            if isinstance(g, dict) and isinstance(g.get("name"), str):
+                bits = _num(g.get("throttle_bits"), 0, 2 ** 32)
+                out = {k: _num(g.get(k)) for k in ("util", "mem_util", "enc", "dec", "sessions", "mem_used", "mem_total",
+                                                   "temp", "fan", "power", "power_limit", "clk_gr", "clk_gr_max", "clk_mem",
+                                                   "clk_mem_max", "pstate")}
+                out.update(name=g["name"][:80], age=round(max(0.0, time.time() - (_num(g.get("at")) or 0)), 1), fast=True,
+                           throttle=None if bits is None else [w for b, w in THROTTLE_BITS if int(bits) & b])
+                return out
+    except (OSError, ValueError):
+        pass
+    g = hw.get("gpu")
+    if not isinstance(g, dict) or not isinstance(g.get("name"), str):
+        return None
+    out = {k: _num(g.get(k)) for k in ("util", "enc", "dec", "sessions", "mem_used", "mem_total", "temp", "fan", "power")}
+    out.update(name=g["name"][:80], mem_util=None, power_limit=None, clk_gr=None, clk_gr_max=None, clk_mem=None,
+               clk_mem_max=None, pstate=None, throttle=None, fast=False,
+               age=round(max(0.0, time.time() - (_num(hw.get("updated")) or 0)), 1))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def cpu_model_full():
+    """The CPU's full name from /proc/cpuinfo ("" if missing), read once."""
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()[:80]
+    except OSError:
+        pass
+    return ""
+
+
+def touch_monitor_open():
+    """Tell the collector the page is open: set req/monitor-open's time (never follows a link, never blocks on a FIFO)."""
+    try:
+        os.utime(MONITOR_OPEN, follow_symlinks=False)
+    except FileNotFoundError:
+        try:
+            os.close(os.open(MONITOR_OPEN, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640))
+        except OSError:
+            pass
+    except OSError:
+        pass                                # no request folder: the page still works with the 10 s GPU numbers
+
+
+def monitor():
+    """/api/monitor: everything the /monitoring page shows, every second while it is open (SPEC-monitoring.md).
+    CPU numbers are deltas since the previous call; after a gap of more than 5 s (first call, page reopened) they would
+    average the gap, so they are null for that one answer."""
+    now, mono = time.time(), time.monotonic()
+    fresh = mono - _mon_prev["last"] <= 5
+    _mon_prev["last"] = mono
+    if mono - _mon_prev["touched"] > 5:
+        _mon_prev["touched"] = mono
+        touch_monitor_open()
+    hw = read_hw() or {}
+    cpus = cpu_usage(_mon_cpu_prev)
+    topo, mhz = cpu_topology(), cpu_mhz()
+    threads = [{"use": cpus.get(f"cpu{i}", 0.0) if fresh else None, "mhz": mhz[i] if i < len(mhz) else None,
+                "group": topo[i]["group"] if i < len(topo) else 0, "core": topo[i]["core"] if i < len(topo) else i,
+                "smt": topo[i]["smt"] if i < len(topo) else False}
+               for i in range(len(cpus) - 1)]
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            mem[k] = int(v.split()[0]) * 1024
+    with open("/proc/loadavg") as f:
+        load = [float(x) for x in f.read().split()[:3]]
+    user, system, iowait = cpu_split()     # (always called, so its previous counters stay current)
+    if not fresh:
+        user = system = iowait = None
+    power = hw.get("power") if isinstance(hw.get("power"), dict) else {}
+    usage = hw.get("usage") if isinstance(hw.get("usage"), dict) else {}
+    top = sorted((g for g in usage.get("groups") or [] if isinstance(g, dict) and _num(g.get("cpu")) is not None),
+                 key=lambda g: -g["cpu"])[:6]
+    return {
+        "ts": now,
+        "cpu": {"model": cpu_model_full() or cpu_model(), "short": cpu_model(), "pct": cpus.get("cpu") if fresh else None,
+                "user": user, "system": system, "iowait": iowait, "threads": threads,
+                "temps": [t for t in hwmon().get("cells", []) if str(t.get("label", "")).startswith("CPU")],
+                "power_w": _num(power.get("pkg_w")), "power_limit_w": _num(power.get("limit_w")),
+                "load": load, "nthreads": len(threads),
+                "psi_some10": cpu_pressure(), "mem_total": mem.get("MemTotal"), "mem_avail": mem.get("MemAvailable")},
+        "gpu": monitor_gpu(hw),
+        "top": [{"name": str(g.get("name", ""))[:60], "kind": str(g.get("kind", ""))[:12], "cpu": g["cpu"]} for g in top],
     }
 
 
@@ -1842,11 +1979,12 @@ API = {
     "/api/plex": (5, plex),
     "/api/system": (2, system),
     "/api/live": (0.9, live),          # the live window polls every second
+    "/api/monitor": (0.9, monitor),    # the /monitoring page polls every second
     "/api/security/detail": (0, security_detail),   # the Security & backups detail views (cached by file change)
 }
 FEATURE = {"/api/qbit": lambda: QBIT if QBIT["on"] else TRANSMISSION, "/api/sab": lambda: SAB,
            "/api/requests": lambda: SEERR, "/api/plex": lambda: TAUTULLI if TAUTULLI["on"] else JELLYFIN}
-PAGES = {"/": "index.html", "/settings": "settings.html"}
+PAGES = {"/": "index.html", "/settings": "settings.html", "/monitoring": "monitoring.html"}
 SCRIPTS = {f[:-3] for f in os.listdir(os.path.join(HERE, "js")) if f.endswith(".js")}   # app/js/*.js, read at start
 
 assert set(PAGES) == signin_conf.PAGE_PATHS, "signin_conf.PAGE_PATHS must list app.py's pages"
@@ -2228,7 +2366,7 @@ class Handler(web.SignIn, BaseHTTPRequestHandler):
             page = open(os.path.join(HERE, PAGES[p]), "rb").read().replace(
                 b'<html lang="en">', f'<html lang="en" data-theme="{SITE["theme"]}">'.encode(), 1)
             self.send_revalidated(page, "text/html; charset=utf-8")
-        elif p in ("/style.css", "/themes.css", "/fonts.css"):
+        elif p in ("/style.css", "/themes.css", "/fonts.css", "/monitoring.css"):
             self.send_revalidated(open(os.path.join(HERE, p[1:]), "rb").read(), "text/css; charset=utf-8")
         elif (m := re.fullmatch(r"/js/([a-z-]+)\.js", p)) and m[1] in SCRIPTS:
             self.send_revalidated(open(os.path.join(HERE, "js", m[1] + ".js"), "rb").read(), "text/javascript; charset=utf-8")

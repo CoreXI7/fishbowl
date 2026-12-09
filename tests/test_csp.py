@@ -23,7 +23,7 @@ class CSP(unittest.TestCase):
         cls.srv.shutdown()
 
     def test_header_has_no_unsafe_inline_script(self):
-        for path in ("/", "/settings"):
+        for path in ("/", "/settings", "/monitoring"):
             csp = urllib.request.urlopen(self.url + path).headers["Content-Security-Policy"]
             script = next(d for d in csp.split(";") if d.strip().startswith("script-src"))
             self.assertEqual(script.split()[1:], ["'self'"], path)

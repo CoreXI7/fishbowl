@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoring · Fishbowl</title>
+<link rel="stylesheet" href="/fonts.css">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/monitoring.css">
+<script src="/js/theme-boot.js"></script>
+</head>
+<body class="mon-page">
+<!-- SPEC-monitoring.md. Every slot below is always present (filled with "–" until data arrives), so nothing moves. -->
+<header class="mon-bar">
+  <a class="mon-back" href="/">← Dashboard</a>
+  <h1 class="mon-title">Monitoring</h1>
+  <span class="mon-live" id="mon-live"><i></i><span id="mon-updated">connecting…</span></span>
+</header>
+
+<main class="mon" id="mon">
+  <section class="mon-col" id="mon-cpu" aria-labelledby="cpu-h">
+    <div class="mon-head"><h2 id="cpu-h">CPU</h2><span class="mon-model" id="cpu-model">–</span></div>
+    <div class="mon-hero">
+      <div class="mon-big"><b id="cpu-pct">–</b><small>%</small><span class="mon-big-label">CPU in use</span></div>
+      <div class="mon-chart" id="cpu-chart" data-color="acc"></div>
+      <div class="mon-split" id="cpu-split" aria-label="CPU time split">
+        <div class="mon-split-bar"><i class="s-user"></i><i class="s-sys"></i><i class="s-io"></i></div>
+        <div class="mon-legend">
+          <span><i class="s-user"></i>User <b id="cpu-user">–</b></span>
+          <span><i class="s-sys"></i>System <b id="cpu-sys">–</b></span>
+          <span><i class="s-io"></i>I/O wait <b id="cpu-io">–</b></span>
+        </div>
+      </div>
+    </div>
+    <div class="mon-tiles">
+      <div class="mon-tile" id="t-cpu-power"></div>
+      <div class="mon-tile" id="t-cpu-temp"></div>
+      <div class="mon-tile" id="t-cpu-clock"></div>
+      <div class="mon-tile" id="t-cpu-load"></div>
+      <div class="mon-tile" id="t-cpu-psi"></div>
+      <div class="mon-tile" id="t-cpu-mem"></div>
+    </div>
+    <div class="mon-block">
+      <h3>Threads <small id="cpu-threads-n"></small></h3>
+      <div class="mon-ccds" id="cpu-ccds"></div>
+    </div>
+    <div class="mon-block">
+      <h3>Top CPU users <small>refreshed every ~10 s</small></h3>
+      <ol class="mon-list" id="cpu-top"></ol>
+    </div>
+  </section>
+
+  <section class="mon-col" id="mon-gpu" aria-labelledby="gpu-h">
+    <div class="mon-head"><h2 id="gpu-h">GPU</h2><span class="mon-model" id="gpu-model">–</span></div>
+    <div class="mon-hero">
+      <div class="mon-big"><b id="gpu-pct">–</b><small>%</small><span class="mon-big-label">GPU in use</span></div>
+      <div class="mon-chart" id="gpu-chart" data-color="acc2"></div>
+      <div class="mon-engines" id="gpu-engines">
+        <div class="mon-engine"><span>Encoder</span><div class="meter"><i id="gpu-enc-bar"></i></div><b id="gpu-enc">–</b></div>
+        <div class="mon-engine"><span>Decoder</span><div class="meter"><i id="gpu-dec-bar"></i></div><b id="gpu-dec">–</b></div>
+        <div class="mon-sessions" id="gpu-sessions">–</div>
+      </div>
+    </div>
+    <div class="mon-tiles">
+      <div class="mon-tile" id="t-gpu-vram"></div>
+      <div class="mon-tile" id="t-gpu-power"></div>
+      <div class="mon-tile" id="t-gpu-temp"></div>
+      <div class="mon-tile" id="t-gpu-clock"></div>
+      <div class="mon-tile" id="t-gpu-pstate"></div>
+      <div class="mon-tile" id="t-gpu-fan"></div>
+    </div>
+    <div class="mon-block">
+      <h3>Throttling <small>why the clocks are held back</small></h3>
+      <div class="mon-throttle" id="gpu-throttle"></div>
+    </div>
+    <div class="mon-block mon-note" id="gpu-note" hidden></div>
+    <div class="mon-block mon-empty" id="gpu-none" hidden>No NVIDIA GPU stats (needs the collector and nvidia-smi).</div>
+  </section>
+</main>
+<script src="/js/monitoring.js"></script>
+</body>
+</html>

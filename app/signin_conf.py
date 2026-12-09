@@ -7,7 +7,7 @@ from signin_core import web
 # script: see Handler.public_extra in app.py)
 PUBLIC_GET = frozenset({"/login", "/healthz", "/favicon.ico", "/style.css", "/themes.css", "/fonts.css", "/api/auth/state"})
 PUBLIC_POST = frozenset({"/api/login", "/api/login/code", "/api/setup-account", "/api/logout"})
-PAGE_PATHS = frozenset({"/", "/settings"})       # app.py's PAGES (checked there)
+PAGE_PATHS = frozenset({"/", "/settings", "/monitoring"})       # app.py's PAGES (checked there)
 CLI = "docker exec -it <container> python /app/auth.py"
 
 
