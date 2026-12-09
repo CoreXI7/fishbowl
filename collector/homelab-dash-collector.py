@@ -59,7 +59,7 @@ def read_toml(path, root_only=False):
 FILE_CFG = read_toml(CONFIG_FILE)   # what you wrote; CFG = the settings in effect (see apply_config())
 CFG = FILE_CFG
 
-BUILD = 20261030   # written into hw.json: the dashboard asks for `sudo bash collector/install.sh` when it wants a newer one
+BUILD = 20261209   # written into hw.json: the dashboard asks for `sudo bash collector/install.sh` when it wants a newer one
 OUT_DIR = FILE_CFG.get("out_dir", "/var/lib/homelab-dash")
 OUT = os.path.join(OUT_DIR, "hw.json")
 DETAIL = os.path.join(OUT_DIR, "sec-detail.json")   # the Security & backups detail views (bigger, read on demand)
@@ -516,6 +516,55 @@ def gpu():
     return {"name": v[0], "temp": num(v[1]), "util": num(v[2]), "enc": num(v[3]), "dec": num(v[4]),
             "mem_used": num(v[5]), "mem_total": num(v[6]), "power": num(v[7]), "fan": num(v[8]),
             "sessions": num(v[9])}
+
+
+# Fast GPU reading for the dash's /monitoring page (SPEC-monitoring.md): only while the page is open, i.e. while the dash keeps
+# touching req/monitor-open (at most every 5 s). The file is only lstat()ed for its time, never opened or followed, so whatever
+# the dash's user puts there can at worst make this run nvidia-smi every 2 s.
+GPU_FAST = os.path.join(OUT_DIR, "gpu.json")
+MONITOR_OPEN = os.path.join(REQ_DIR, "monitor-open")
+GPU_FAST_Q = ("name,utilization.gpu,utilization.memory,utilization.encoder,utilization.decoder,encoder.stats.sessionCount,"
+              "memory.used,memory.total,temperature.gpu,fan.speed,power.draw,enforced.power.limit,clocks.gr,clocks.max.gr,"
+              "clocks.mem,clocks.max.mem,pstate,clocks_throttle_reasons.active")   # (old field name: works before and after R535)
+
+
+def monitor_open(now=None):
+    """True while the dash's /monitoring page is open (req/monitor-open touched in the last 20 s)."""
+    try:
+        return 0 <= (now or time.time()) - os.lstat(MONITOR_OPEN).st_mtime < 20   # (a future time is not "open")
+    except OSError:
+        return False
+
+
+def gpu_fast_parse(out):
+    """One nvidia-smi CSV line (GPU_FAST_Q order, noheader,nounits) -> the gpu.json dict, or None for an odd answer."""
+    lines = out.strip().splitlines()
+    if not lines:
+        return None
+    v = [x.strip() for x in lines[0].split(",")]
+    if len(v) != 18 or not v[0]:
+        return None
+    num = lambda s: float(s) if re.fullmatch(r"[0-9]{1,7}(\.[0-9]{1,4})?", s) else None   # ASCII digits only
+    ps = re.fullmatch(r"P([0-9]{1,2})", v[16])
+    bits = int(v[17], 16) if re.fullmatch(r"0x[0-9a-fA-F]{1,16}", v[17]) else None
+    keys = ("util", "mem_util", "enc", "dec", "sessions", "mem_used", "mem_total", "temp", "fan", "power", "power_limit",
+            "clk_gr", "clk_gr_max", "clk_mem", "clk_mem_max")
+    d = {k: num(x) for k, x in zip(keys, v[1:16])}
+    d.update(name=v[0][:80], pstate=int(ps.group(1)) if ps else None, throttle_bits=bits, at=time.time())
+    return d
+
+
+def gpu_fast_loop():
+    """Every 2 s: if the monitoring page is open, read the GPU once and write gpu.json. Never raises."""
+    while True:
+        try:
+            if CFG.get("gpu") is not False and monitor_open() and have("nvidia-smi"):
+                d = gpu_fast_parse(run(["nvidia-smi", f"--query-gpu={GPU_FAST_Q}", "--format=csv,noheader,nounits"], timeout=5))
+                if d:
+                    write_output(d, GPU_FAST)
+        except Exception:
+            pass
+        time.sleep(2)
 
 
 CONTAINER_NAMES = {}          # full container id -> name, refreshed with containers()
@@ -3136,6 +3185,7 @@ def main():
     prev_energy = (time.monotonic(), rapl_energy())
     power_limit = rapl_limit_w()
     page_sig = None
+    threading.Thread(target=gpu_fast_loop, daemon=True).start()   # the /monitoring page's 2 s GPU reading (idle otherwise)
     while True:
         # what the machine has (for the settings page): every 5 min, in its own thread (fail2ban or docker can hang)
         if not _det["busy"] and due("detect", 300):
