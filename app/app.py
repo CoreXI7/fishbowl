@@ -935,6 +935,14 @@ def _str(v, n):
     return v[:n] if isinstance(v, str) else ""
 
 
+def _too_deep(v, n=1):
+    """True when the file nests past 9: peer-pull.py accepts lines up to 8 deep and wraps them once. Stops at 10, so it never recurses far."""
+    if n > 9:
+        return True
+    kids = v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()
+    return any(_too_deep(k, n + 1) for k in kids)
+
+
 def monitor_peer():
     """The second machine's numbers (SPEC-monitoring.md "Second machine"): None without a usable file, {"name", "offline"}
     when it is older than 10 s, else the same shape as /api/monitor's cpu/gpu/top with every value bounded."""
@@ -947,7 +955,8 @@ def monitor_peer():
             p = json.loads(f.read(512 * 1024 + 1))
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+    # Newer Pythons parse very deep JSON without a RecursionError, so the depth limit is checked here, the same on every version.
+    if not isinstance(p, dict) or not isinstance(p.get("name"), str) or _too_deep(p):
         return None
     name, local = p["name"][:40], _str(p.get("local_name"), 40)
     age = time.time() - (_num(p.get("at"), -1e12, 1e12) or 0)
