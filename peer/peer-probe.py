@@ -6,6 +6,7 @@ hostinfo's cpu_usage, hwmon, cpu_topology, cpu_mhz and cpu_model directly.
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -191,6 +192,40 @@ def _short_model():
         return ""
 
 
+# Optional: the CPU package energy counter is root-only on Linux, so the probe (a normal user over ssh) can't read it.
+# A small root service on the peer may publish a once-a-second average here instead: {"time": <unix s>, "watts": <n>}.
+POWER_FILE = "/run/cpu-power/watts.json"
+
+
+def _power(path=POWER_FILE, now=None):
+    """Package watts from POWER_FILE when it is a small regular file updated in the last 10 s, else None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+            return None
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            d = json.loads(f.read(4096))
+    except (OSError, ValueError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if not isinstance(d, dict):
+        return None
+    t, w = d.get("time"), d.get("watts")
+    if isinstance(t, bool) or isinstance(w, bool) or not isinstance(t, (int, float)) or not isinstance(w, (int, float)):
+        return None
+    now = time.time() if now is None else now
+    if not (0 <= now - t <= 10) or not (0 <= w <= 2000):
+        return None
+    return float(w)
+
+
 def _load():
     """Return the 1/5/15 minute load averages, or None."""
     try:
@@ -263,7 +298,7 @@ def _line(split_prev, usage_prev, proc_prev, elapsed):
             "iowait": iowait,
             "threads": threads,
             "temps": temps,
-            "power_w": None,
+            "power_w": _power(),
             "power_limit_w": None,
             "load": _load(),
             "nthreads": nthreads,
